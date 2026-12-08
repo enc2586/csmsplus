@@ -1,11 +1,19 @@
 import { describe, expect, it } from "vite-plus/test";
-import { createDayliteGateway, DayliteError, DayliteGoneError } from "./client.ts";
+import { randomBytes } from "@noble/ciphers/utils.js";
+import {
+  createDayliteGateway,
+  DayliteError,
+  DayliteGoneError,
+  DayliteLockedError,
+} from "./client.ts";
+import { type Envelope, recordCipher, toBase64Url } from "./crypto.ts";
 
 type Call = {
   method: string;
   path: string;
   body: unknown;
   auth: string | null;
+  ifMatch: string | null;
 };
 
 function fakeFetch(respond: (call: Call) => { status?: number; body?: unknown }) {
@@ -16,6 +24,7 @@ function fakeFetch(respond: (call: Call) => { status?: number; body?: unknown })
       path: new URL(url).pathname + new URL(url).search,
       body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
       auth: new Headers(init?.headers).get("authorization"),
+      ifMatch: new Headers(init?.headers).get("if-match"),
     };
     calls.push(call);
     const { status = 200, body } = respond(call);
@@ -39,6 +48,7 @@ describe("createDayliteGateway", () => {
         method: "POST",
         path: "/v1/tasks",
         auth: "Bearer dl_key",
+        ifMatch: null,
         body: { ...fields, project_id: "P1", section_id: "S1" },
       },
     ]);
@@ -102,5 +112,99 @@ describe("createDayliteGateway", () => {
     const failure = createDayliteGateway("k", denied.fetchImpl).listProjects();
     await expect(failure).rejects.toBeInstanceOf(DayliteError);
     await expect(failure).rejects.toMatchObject({ status: 401, message: "Bad key." });
+  });
+
+  describe("on an encrypted account", () => {
+    const cipher = recordCipher({ userId: "u1", keyId: "K1", key: toBase64Url(randomBytes(32)) });
+    const sealed = (kind: "project" | "section" | "task", id: string, value: object) => ({
+      id,
+      encrypted: true,
+      encryption: cipher.seal(kind, id, value),
+    });
+
+    it("sends only ciphertext for new tasks and sections", async () => {
+      const { calls, fetchImpl } = fakeFetch((call) =>
+        call.method === "GET"
+          ? {
+              body: {
+                results: [{ ...sealed("section", "S9", { name: "자료구조" }), name: "" }],
+                next_cursor: null,
+              },
+            }
+          : { status: 201, body: { id: (call.body as { id: string }).id } },
+      );
+      const daylite = createDayliteGateway("k", fetchImpl, cipher);
+      expect(await daylite.findOrCreateSection("P1", "자료구조")).toBe("S9");
+      const sectionId = await daylite.findOrCreateSection("P1", "선형대수");
+      const deadline = { date: "2026-10-10", time: "23:59" };
+      const taskId = await daylite.addTask("P1", sectionId, {
+        title: "과제 1",
+        description: "d",
+        deadline,
+      });
+
+      const [section, task] = calls.filter((c) => c.method === "POST").map((c) => c.body) as {
+        id: string;
+        encryption: Envelope;
+      }[];
+      expect(section).toEqual({ id: sectionId, project_id: "P1", encryption: expect.any(Object) });
+      expect(cipher.open("section", sectionId, section!.encryption)).toEqual({ name: "선형대수" });
+      expect(task).toEqual({
+        id: taskId,
+        deadline,
+        project_id: "P1",
+        section_id: sectionId,
+        encryption: expect.any(Object),
+      });
+      expect(taskId).toMatch(/^[0-9A-F-]{36}$/);
+      expect(cipher.open("task", taskId, task!.encryption)).toEqual({
+        title: "과제 1",
+        notes: "d",
+      });
+      expect(JSON.stringify(calls.map((c) => c.body))).not.toContain("과제 1");
+    });
+
+    it("keeps the user's title when the description follows the LMS", async () => {
+      const { calls, fetchImpl } = fakeFetch((call) =>
+        call.method === "GET"
+          ? {
+              body: {
+                ...sealed("task", "T1", { title: "내가 바꾼 제목", notes: "old" }),
+                title: "",
+                description: "",
+                revision: 7,
+              },
+            }
+          : { body: {} },
+      );
+      const deadline = { date: "2026-10-11", time: "18:00" };
+      await createDayliteGateway("k", fetchImpl, cipher).updateTask("T1", {
+        description: "new",
+        deadline,
+      });
+      const patch = calls[1]!;
+      expect(patch).toMatchObject({ method: "PATCH", path: "/v1/tasks/T1", ifMatch: "7" });
+      const body = patch.body as { deadline: unknown; encryption: Envelope };
+      expect(Object.keys(body).sort()).toEqual(["deadline", "encryption"]);
+      expect(cipher.open("task", "T1", body.encryption)).toEqual({
+        title: "내가 바꾼 제목",
+        notes: "new",
+      });
+    });
+
+    it("reports a locked key instead of reading empty names", async () => {
+      const { fetchImpl } = fakeFetch(() => ({
+        body: {
+          results: [{ ...sealed("project", "P1", { name: "학교" }), name: "" }],
+          next_cursor: null,
+        },
+      }));
+      await expect(createDayliteGateway("k", fetchImpl).listProjects()).rejects.toBeInstanceOf(
+        DayliteLockedError,
+      );
+      expect(await createDayliteGateway("k", fetchImpl, cipher).listProjects()).toEqual([
+        { id: "P1", name: "학교" },
+      ]);
+    });
   });
 });

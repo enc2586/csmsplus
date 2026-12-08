@@ -36,7 +36,8 @@ export function ProjectPicker({
   // Loaded on open rather than as the key is typed, so a half-pasted key never hits the API.
   const onOpenChange = (next: boolean) => {
     setOpen(next);
-    if (!next || loadedFor === token) return;
+    // An error is asked again, since unlocking the key or granting access can clear it.
+    if (!next || (loadedFor === token && !(result && "error" in result))) return;
     setLoadedFor(token);
     setResult(null);
     const request: DayliteProjectsRequest = { action: "dayliteProjects", token };

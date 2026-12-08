@@ -15,6 +15,10 @@ test("Daylite gets open assignments in the chosen project and loses excluded one
   await context.route("https://api.daylite.me/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    // A plaintext account; asked on every run, so it is left out of the recorded calls.
+    if (url.pathname === "/v1/encryption") {
+      return route.fulfill({ json: { user_id: "u1", state: "off", key_id: null, key: null } });
+    }
     calls.push({
       method: request.method(),
       path: url.pathname,

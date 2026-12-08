@@ -1,9 +1,11 @@
 import { formatDistance } from "date-fns";
 import { ko } from "date-fns/locale";
-import { RefreshCw, Settings, TriangleAlert } from "lucide-react";
+import { Lock, RefreshCw, Settings, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { groupAssignments } from "../shared/assignment/groups.ts";
 import { loadTracked, type TrackedSnapshot } from "../shared/assignment/tracked.ts";
+import { keyStatus } from "../shared/daylite/key-store.ts";
+import type { DayliteStatus } from "../shared/daylite/sync.ts";
 import type { SyncRequest } from "../shared/messages.ts";
 import { LMS } from "../shared/sync/pages.ts";
 import { AssignmentList } from "../ui/assignment-list.tsx";
@@ -16,13 +18,27 @@ import type { TodoistStatus } from "../shared/todoist/sync.ts";
 
 export function App() {
   const [snapshot, setSnapshot] = useState<TrackedSnapshot | null>(null);
+  const [dayliteLocked, setDayliteLocked] = useState(false);
   const [syncing, setSyncing] = useState(false);
   // Read once on open because render must stay pure; a popup lives for seconds.
   const [now] = useState(() => Date.now());
 
   useEffect(() => {
-    const load = () => void loadTracked().then(setSnapshot);
-    const onChanged = (_changes: unknown, area: string) => area === "local" && load();
+    const load = () => {
+      void loadTracked().then(setSnapshot);
+      void Promise.all([keyStatus(), chrome.storage.local.get("dayliteStatus")]).then(
+        ([key, { dayliteStatus }]) =>
+          // Locked when a key was set up and is gone (browser restarted), or when a run found
+          // the account encrypted before any key was set up.
+          setDayliteLocked(
+            !key.unlocked &&
+              (key.mode !== null || (dayliteStatus as DayliteStatus | undefined)?.locked === true),
+          ),
+      );
+    };
+    // The unlocked key lives in the session area.
+    const onChanged = (_changes: unknown, area: string) =>
+      (area === "local" || area === "session") && load();
     load();
     chrome.storage.onChanged.addListener(onChanged);
     return () => chrome.storage.onChanged.removeListener(onChanged);
@@ -85,6 +101,27 @@ export function App() {
                   로그인
                 </a>
                 한 뒤 새로고침해 주세요.
+              </span>
+            </AlertDescription>
+          </Alert>
+        </div>
+      )}
+
+      {dayliteLocked && options.daylite.enable && (
+        <div className="px-4 pt-3">
+          <Alert>
+            <Lock />
+            <AlertTitle>Daylite 동기화가 잠겨 있습니다.</AlertTitle>
+            <AlertDescription>
+              <span>
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => void chrome.runtime.openOptionsPage()}
+                >
+                  설정
+                </button>
+                에서 잠금을 해제하면 이어서 동기화합니다.
               </span>
             </AlertDescription>
           </Alert>

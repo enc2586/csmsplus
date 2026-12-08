@@ -9,9 +9,11 @@ import {
   DayliteGoneError,
   type DayliteTaskFields,
 } from "./client.ts";
+import { DAYLITE_KEY_ITEMS } from "./key-store.ts";
 
 export type DayliteCounts = TodoistCounts;
-export type DayliteStatus = TodoistStatus;
+// `locked` marks a run stopped because the account is encrypted and no key is unlocked.
+export type DayliteStatus = TodoistStatus & { locked?: boolean };
 
 export type DayliteTaskLink = {
   taskId: string;
@@ -23,7 +25,7 @@ export type DayliteTaskLink = {
 export const dayliteTaskKey = (assignmentId: string) => `dayliteTask_${assignmentId}`;
 
 export function isDayliteKey(key: string): boolean {
-  return key.startsWith("dayliteTask_");
+  return key.startsWith("dayliteTask_") || DAYLITE_KEY_ITEMS.includes(key);
 }
 
 const seoul = tz("Asia/Seoul");

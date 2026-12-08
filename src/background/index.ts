@@ -1,6 +1,6 @@
 import { watchOptions } from "../shared/options.ts";
 import { BADGE_ALARM, updateBadge } from "./badge.ts";
-import { listDayliteProjects, runDaylite } from "./daylite.ts";
+import { listDayliteProjects, runDaylite, unlockDaylite } from "./daylite.ts";
 import { listenForReminderClicks, sendReminders } from "./reminders.ts";
 import { runSync, SYNC_ALARM, scheduleSync } from "./sync.ts";
 import { listTodoistLabels, runTodoist } from "./todoist.ts";
@@ -33,6 +33,8 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     void runDaylite().then(sendResponse);
   } else if (request.action === "dayliteProjects") {
     void listDayliteProjects(request.token).then(sendResponse);
+  } else if (request.action === "dayliteUnlock" || request.action === "dayliteUnlockPassword") {
+    void unlockDaylite(request).then(sendResponse);
   } else {
     return;
   }

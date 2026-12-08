@@ -21,6 +21,7 @@ import {
 import { Switch } from "../ui/shadcn/switch.tsx";
 import { msToNaturalLanguage } from "./duration.ts";
 import { LabelPicker } from "./label-picker.tsx";
+import { DayliteKeyPanel } from "./daylite-key-panel.tsx";
 import { ProjectPicker } from "./project-picker.tsx";
 import { SaveBar } from "./save-bar.tsx";
 import { DAYLITE, type SyncService, syncWithToast, TODOIST } from "../ui/sync-toast.ts";
@@ -515,6 +516,10 @@ export function SettingsTab() {
             onChange={({ id, name }) => editDaylite({ projectId: id, projectName: name })}
           />
         </OptionItem>
+        <DayliteKeyPanel
+          token={draft.options.daylite.token}
+          disabled={!draft.options.daylite.enable || !draft.options.daylite.token}
+        />
         <SyncStatusLine service={DAYLITE} />
       </Section>
 
