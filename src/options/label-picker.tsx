@@ -37,7 +37,8 @@ export function LabelPicker({
   const onOpenChange = (next: boolean) => {
     setOpen(next);
     if (!next) return setQuery("");
-    if (loadedFor === token) return;
+    // An error is asked again, since granting access can clear it.
+    if (loadedFor === token && !(result && "error" in result)) return;
     setLoadedFor(token);
     setResult(null);
     const request: TodoistLabelsRequest = { action: "todoistLabels", token };
