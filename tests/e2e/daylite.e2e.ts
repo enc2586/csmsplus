@@ -66,12 +66,12 @@ test("Daylite gets open assignments in the chosen project and loses excluded one
   expect((await storage.get()).dayliteStatus).toMatchObject({ state: "ok", added: 4 });
 
   // Excluding an assignment deletes its task without waiting for the next sync.
-  const taskOf1 = ((await storage.get()).dayliteTask_1 as { taskId: string }).taskId;
+  const taskOf1 = ((await storage.get())["dayliteTask_u1:1"] as { taskId: string }).taskId;
   await storage.set({ excludedAssignment_1: true });
   await expect
     .poll(() => calls.filter((c) => c.method === "DELETE").map((c) => c.path))
     .toEqual([`/v1/tasks/${taskOf1}`]);
-  await expect.poll(async () => (await storage.get()).dayliteTask_1).toBeUndefined();
+  await expect.poll(async () => (await storage.get())["dayliteTask_u1:1"]).toBeUndefined();
 
   // Syncing again neither recreates the excluded task nor touches the others.
   const before = calls.length;

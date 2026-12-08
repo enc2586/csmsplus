@@ -14,11 +14,7 @@ import {
   unlockWithPassword,
 } from "../shared/daylite/key-store.ts";
 import { loadOptions } from "../shared/options.ts";
-import {
-  type DayliteStatus,
-  forgetLinksOfOtherAccount,
-  syncDaylite,
-} from "../shared/daylite/sync.ts";
+import { type DayliteStatus, syncDaylite } from "../shared/daylite/sync.ts";
 import type {
   DayliteProjectsResponse,
   DaylitePromptResponse,
@@ -64,9 +60,15 @@ async function run(): Promise<DayliteStatus | null> {
   let dayliteStatus: DayliteStatus;
   try {
     const { userId, gateway } = await gatewayFor(token);
-    // Here rather than in gatewayFor, so trying a key in the project picker forgets nothing.
-    if (userId) await forgetLinksOfOtherAccount(userId);
-    const counts = await syncDaylite(assignments, excluded, gateway, projectId || null, Date.now());
+    if (!userId) throw new Error("Daylite 계정을 확인할 수 없습니다.");
+    const counts = await syncDaylite(
+      assignments,
+      excluded,
+      gateway,
+      projectId || null,
+      Date.now(),
+      userId,
+    );
     dayliteStatus = { state: "ok", at: Date.now(), ...counts };
   } catch (error) {
     dayliteStatus = {

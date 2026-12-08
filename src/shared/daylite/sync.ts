@@ -22,26 +22,35 @@ export type DayliteTaskLink = {
   state: "open" | "closed" | "deleted";
 };
 
-export const dayliteTaskKey = (assignmentId: string) => `dayliteTask_${assignmentId}`;
+const TASK_PREFIX = "dayliteTask_";
+export const dayliteTaskKey = (userId: string, assignmentId: string) =>
+  `${TASK_PREFIX}${encodeURIComponent(userId)}:${assignmentId}`;
 
-// The Daylite account the stored task links belong to.
-export const DAYLITE_USER = "dayliteUser";
+// Older versions stored the owner separately from unscoped task links.
+const DAYLITE_USER = "dayliteUser";
 
 export function isDayliteKey(key: string): boolean {
-  return key.startsWith("dayliteTask_") || key === DAYLITE_USER || DAYLITE_KEY_ITEMS.includes(key);
+  return key.startsWith(TASK_PREFIX) || key === DAYLITE_USER || DAYLITE_KEY_ITEMS.includes(key);
 }
 
-// Links point at task ids in one account, so a key for another account starts afresh, while a
-// new key for the same account keeps them.
-export async function forgetLinksOfOtherAccount(userId: string): Promise<void> {
+async function migrateTaskLinks(userId: string): Promise<void> {
+  const { [DAYLITE_USER]: legacyOwner } = await chrome.storage.local.get(DAYLITE_USER);
+  if (legacyOwner === null) return;
   const stored = await chrome.storage.local.get(null);
-  if (stored[DAYLITE_USER] === userId) return;
-  if (stored[DAYLITE_USER]) {
-    await chrome.storage.local.remove(
-      Object.keys(stored).filter((k) => k.startsWith("dayliteTask_")),
-    );
+  const owner = typeof legacyOwner === "string" ? legacyOwner : userId;
+  const legacyKeys = Object.keys(stored).filter(
+    (key) => key.startsWith(TASK_PREFIX) && !key.includes(":"),
+  );
+  const migrated = Object.fromEntries(
+    legacyKeys
+      .map((key) => [dayliteTaskKey(owner, key.slice(TASK_PREFIX.length)), stored[key]] as const)
+      .filter(([key]) => !(key in stored)),
+  );
+  if (legacyKeys.length) {
+    await chrome.storage.local.set({ ...migrated, [DAYLITE_USER]: owner });
+    await chrome.storage.local.remove(legacyKeys);
   }
-  await chrome.storage.local.set({ [DAYLITE_USER]: userId });
+  await chrome.storage.local.set({ [DAYLITE_USER]: null });
 }
 
 const seoul = tz("Asia/Seoul");
@@ -82,9 +91,13 @@ export async function syncDaylite(
   gateway: DayliteGateway,
   projectId: string | null,
   now: number,
+  userId: string,
 ): Promise<DayliteCounts> {
+  await migrateTaskLinks(userId);
   const counts: DayliteCounts = { added: 0, updated: 0, closed: 0, removed: 0 };
-  const stored = await chrome.storage.local.get(assignments.map((a) => dayliteTaskKey(a.id)));
+  const stored = await chrome.storage.local.get(
+    assignments.map((a) => dayliteTaskKey(userId, a.id)),
+  );
   const sections = new Map<string, Promise<string>>();
   const sectionId = (courseName: string) => {
     // Sections live inside a project, so Inbox tasks go without one.
@@ -96,7 +109,7 @@ export async function syncDaylite(
   };
 
   for (const a of assignments) {
-    const key = dayliteTaskKey(a.id);
+    const key = dayliteTaskKey(userId, a.id);
     const link = stored[key] as DayliteTaskLink | undefined;
     if (excluded.has(a.id)) {
       // A completed task goes too; one the user deleted in Daylite is not touched again.

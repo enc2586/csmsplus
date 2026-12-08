@@ -6,6 +6,7 @@ test("options page saves settings and clears only cached assignments", async ({
   storage,
 }) => {
   await storage.set({
+    "dayliteTask_u1:1": { taskId: "existing" },
     assignment_1: { id: "1", timestamp: Date.now() },
     excludedAssignment_6: true,
     notified_1_24: true,
@@ -35,7 +36,7 @@ test("options page saves settings and clears only cached assignments", async ({
   await page.locator("#clear-cache-btn").click();
   await expect
     .poll(async () => Object.keys(await storage.get()).sort())
-    .toEqual(["excludedAssignment_6", "notified_1_24", "options"]);
+    .toEqual(["dayliteTask_u1:1", "excludedAssignment_6", "notified_1_24", "options"]);
 
   await page.locator("nav").getByText("Patch Notes").click();
   // A released version, so the text does not change with upcoming notes.
