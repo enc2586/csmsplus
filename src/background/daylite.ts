@@ -115,15 +115,17 @@ export function forgetDayliteKey(): Promise<void> {
 
 export async function unlockDaylite(request: DayliteUnlockRequest): Promise<DayliteUnlockResponse> {
   try {
-    if (request.action === "dayliteUnlockPassword") {
-      await changeKey(() => unlockWithPassword(request.password));
-    } else {
+    await changeKey(async () => {
+      if (request.action === "dayliteUnlockPassword") {
+        await unlockWithPassword(request.password);
+        return;
+      }
       if (!(await chrome.permissions.contains({ origins: [DAYLITE_ORIGIN] }))) {
-        return { error: "Daylite 접근 권한이 없습니다." };
+        throw new Error("Daylite 접근 권한이 없습니다.");
       }
       const key = await unwrapDataKey(request.passphrase, await fetchEncryption(request.token));
-      await changeKey(() => saveDataKey(key, request.storage, request.password));
-    }
+      await saveDataKey(key, request.storage, request.password);
+    });
   } catch (error) {
     if (error instanceof WrongSecretError) {
       return {
