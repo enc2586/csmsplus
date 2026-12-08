@@ -43,6 +43,21 @@ export async function saveDataKey(key: DataKey, mode: KeyStorage, password = "")
   await chrome.storage.local.set({ [MODE_KEY]: mode, ...(locked && { [LOCKED_KEY]: locked }) });
 }
 
+// "Later" on the LMS unlock prompt holds until the browser closes, like the key itself.
+const PROMPT_DISMISSED = "dayliteUnlockDismissed";
+
+export function dismissUnlockPrompt(): Promise<void> {
+  return chrome.storage.session.set({ [PROMPT_DISMISSED]: true });
+}
+
+// The mode to ask for again on LMS pages, or null when nothing should be asked.
+export async function unlockPromptMode(): Promise<KeyStorage | null> {
+  const { mode, unlocked } = await keyStatus();
+  if (unlocked || (mode !== "session" && mode !== "password")) return null;
+  const { [PROMPT_DISMISSED]: dismissed } = await chrome.storage.session.get(PROMPT_DISMISSED);
+  return dismissed ? null : mode;
+}
+
 export async function unlockWithPassword(password: string): Promise<void> {
   const { [LOCKED_KEY]: locked } = await chrome.storage.local.get(LOCKED_KEY);
   if (!locked) throw new Error("이 기기에 저장된 키가 없습니다.");

@@ -6,10 +6,17 @@ import {
   fetchEncryption,
 } from "../shared/daylite/client.ts";
 import { recordCipher, unwrapDataKey, WrongSecretError } from "../shared/daylite/crypto.ts";
-import { loadDataKey, saveDataKey, unlockWithPassword } from "../shared/daylite/key-store.ts";
+import {
+  loadDataKey,
+  saveDataKey,
+  unlockPromptMode,
+  unlockWithPassword,
+} from "../shared/daylite/key-store.ts";
+import { loadOptions } from "../shared/options.ts";
 import { type DayliteStatus, syncDaylite } from "../shared/daylite/sync.ts";
 import type {
   DayliteProjectsResponse,
+  DaylitePromptResponse,
   DayliteUnlockRequest,
   DayliteUnlockResponse,
 } from "../shared/messages.ts";
@@ -110,4 +117,9 @@ export async function unlockDaylite(request: DayliteUnlockRequest): Promise<Dayl
   // Tasks held back while locked go out now rather than at the next sync.
   void runDaylite();
   return { ok: true };
+}
+
+export async function daylitePrompt(): Promise<DaylitePromptResponse> {
+  const { daylite } = await loadOptions();
+  return daylite.enable && daylite.token ? unlockPromptMode() : null;
 }

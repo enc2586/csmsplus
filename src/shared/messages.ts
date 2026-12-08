@@ -32,3 +32,7 @@ export type DayliteUnlockRequest =
     }
   | { action: "dayliteUnlockPassword"; password: string };
 export type DayliteUnlockResponse = { ok: true } | { error: string };
+
+// Content scripts cannot read the session area, so LMS pages ask whether to show the prompt.
+export type DaylitePromptRequest = { action: "daylitePrompt" };
+export type DaylitePromptResponse = KeyStorage | null;

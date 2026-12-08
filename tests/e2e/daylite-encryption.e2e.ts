@@ -114,6 +114,15 @@ async function setUp(context: BrowserContext, worker: Worker, extensionId: strin
 // What a browser restart does to the extension's memory.
 const restartBrowser = (worker: Worker) => worker.evaluate(() => chrome.storage.session.clear());
 
+// The frame starts with no height and grows once its form renders; a click before that misses.
+async function promptShown(lms: Page) {
+  const frame = lms.locator("#csmsplus-daylite-unlock");
+  await expect
+    .poll(() => frame.evaluate((element) => element.getBoundingClientRect().height))
+    .toBeGreaterThan(100);
+  return lms.frameLocator("#csmsplus-daylite-unlock");
+}
+
 async function unlock(page: Page, storage: string, password?: string) {
   await page.locator("#daylite-passphrase").fill(PASSPHRASE);
   await page.locator("#daylite-key-storage").click();
@@ -233,4 +242,80 @@ test("a key kept on the device without a password survives a restart", async ({
   expect(
     await page.evaluate(() => chrome.runtime.sendMessage({ action: "syncDaylite" })),
   ).toMatchObject({ state: "ok" });
+});
+
+test("LMS pages offer to unlock a locked key, out of the page's reach", async ({
+  context,
+  extensionId,
+  worker,
+}) => {
+  const { page } = await setUp(context, worker, extensionId);
+  await unlock(page, "이 기기에 저장 (비밀번호로 보호)", "1234");
+  await expect(page.locator("#daylite-key-status")).toBeVisible();
+
+  // Unlocked: nothing is shown on the LMS.
+  const lms = await context.newPage();
+  await lms.goto("https://lms.gist.ac.kr/");
+  await expect(lms.locator("#csmsplus-daylite-unlock")).toHaveCount(0);
+
+  await restartBrowser(worker);
+  await lms.reload();
+  const frameElement = lms.locator("#csmsplus-daylite-unlock");
+  await expect(frameElement).toBeVisible();
+  // The form is an extension page, so the LMS page cannot read what is typed.
+  expect(await frameElement.getAttribute("src")).toBe(
+    `chrome-extension://${extensionId}/src/daylite-unlock/index.html`,
+  );
+  expect(
+    await lms.evaluate(() => {
+      try {
+        return Boolean(
+          (document.getElementById("csmsplus-daylite-unlock") as HTMLIFrameElement).contentDocument,
+        );
+      } catch {
+        return false;
+      }
+    }),
+  ).toBe(false);
+
+  const prompt = await promptShown(lms);
+  await expect(prompt.getByText("잠금 비밀번호를 입력하면")).toBeVisible();
+  await prompt.locator("#unlock-secret").fill("0000");
+  await prompt.getByRole("button", { name: "잠금 해제" }).click();
+  await expect(prompt.locator("#unlock-error")).toHaveText("잠금 비밀번호가 올바르지 않습니다.");
+  await prompt.locator("#unlock-secret").fill("1234");
+  await prompt.getByRole("button", { name: "잠금 해제" }).click();
+  await expect(frameElement).toHaveCount(0);
+  await expect(page.locator("#daylite-key-status")).toBeVisible();
+
+  // "Later" holds until the browser closes.
+  await restartBrowser(worker);
+  await lms.reload();
+  await (await promptShown(lms)).getByRole("button", { name: "나중에" }).click();
+  await expect(frameElement).toHaveCount(0);
+  await lms.reload();
+  await lms.waitForLoadState("networkidle");
+  await expect(frameElement).toHaveCount(0);
+});
+
+test("a session key is unlocked again with the passphrase from the LMS", async ({
+  context,
+  extensionId,
+  worker,
+}) => {
+  const { page } = await setUp(context, worker, extensionId);
+  await unlock(page, "브라우저를 닫을 때까지");
+  await expect(page.locator("#daylite-key-status")).toBeVisible();
+  await restartBrowser(worker);
+
+  const lms = await context.newPage();
+  await lms.goto("https://lms.gist.ac.kr/");
+  const prompt = await promptShown(lms);
+  await expect(prompt.getByText("암호화 패스프레이즈를 입력하면")).toBeVisible();
+  await prompt.locator("#unlock-secret").fill(PASSPHRASE);
+  await prompt.getByRole("button", { name: "잠금 해제" }).click();
+  await expect(lms.locator("#csmsplus-daylite-unlock")).toHaveCount(0);
+  await expect(page.locator("#daylite-key-status")).toHaveText(
+    "잠금 해제됨 · 브라우저를 닫을 때까지",
+  );
 });
