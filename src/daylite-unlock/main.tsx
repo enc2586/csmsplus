@@ -2,7 +2,7 @@ import { LockOpen, X } from "lucide-react";
 import { type FormEvent, StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../styles/tailwind.css";
-import { dismissUnlockPrompt, keyStatus, type KeyStorage } from "../shared/daylite/key-store.ts";
+import { keyStatus, markUnlockPromptShown, type KeyStorage } from "../shared/daylite/key-store.ts";
 import type { DayliteUnlockRequest, DayliteUnlockResponse } from "../shared/messages.ts";
 import { loadOptions } from "../shared/options.ts";
 import { Button } from "../ui/shadcn/button.tsx";
@@ -20,7 +20,11 @@ function App() {
   const root = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
-    void keyStatus().then(({ mode }) => (mode ? setMode(mode) : tellPage({ close: true })));
+    void keyStatus().then(({ mode }) => {
+      if (!mode) return tellPage({ close: true });
+      setMode(mode);
+      void markUnlockPromptShown();
+    });
   }, []);
   // The frame has no size of its own; it takes the height of what it shows.
   useEffect(() => {
@@ -40,6 +44,10 @@ function App() {
     setPending(true);
     setError(null);
     try {
+      // Read again: once the key is unlocked or stored another way in settings, this prompt
+      // is out of date and must not overwrite that choice.
+      const current = await keyStatus();
+      if (current.unlocked || current.mode !== mode) return tellPage({ close: true });
       // A session key is unlocked again with the passphrase and kept in the session as before.
       const request: DayliteUnlockRequest = withPassword
         ? { action: "dayliteUnlockPassword", password: secret }
@@ -58,10 +66,6 @@ function App() {
     } finally {
       setPending(false);
     }
-  };
-  const later = async () => {
-    await dismissUnlockPrompt();
-    tellPage({ close: true });
   };
 
   return (
@@ -106,7 +110,7 @@ function App() {
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" onClick={() => void later()}>
+        <Button type="button" variant="ghost" onClick={() => tellPage({ close: true })}>
           나중에
         </Button>
         <Button type="submit" disabled={pending || !secret}>

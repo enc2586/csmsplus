@@ -1,5 +1,5 @@
 import { Check, ChevronsUpDown } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { DayliteProject } from "../shared/daylite/client.ts";
 import type { DayliteProjectsRequest, DayliteProjectsResponse } from "../shared/messages.ts";
 import { cn } from "../ui/cn.ts";
@@ -32,6 +32,7 @@ export function ProjectPicker({
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState<DayliteProjectsResponse | null>(null);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const latest = useRef(0);
 
   // Loaded on open rather than as the key is typed, so a half-pasted key never hits the API.
   const onOpenChange = (next: boolean) => {
@@ -41,9 +42,11 @@ export function ProjectPicker({
     setLoadedFor(token);
     setResult(null);
     const request: DayliteProjectsRequest = { action: "dayliteProjects", token };
+    // An answer for an older key arriving late must not replace the newer list.
+    const asked = ++latest.current;
     void chrome.runtime
       .sendMessage<DayliteProjectsRequest, DayliteProjectsResponse>(request)
-      .then(setResult);
+      .then((response) => asked === latest.current && setResult(response));
   };
 
   const projects = result && "projects" in result ? result.projects : [];

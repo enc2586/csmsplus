@@ -24,8 +24,24 @@ export type DayliteTaskLink = {
 
 export const dayliteTaskKey = (assignmentId: string) => `dayliteTask_${assignmentId}`;
 
+// The Daylite account the stored task links belong to.
+export const DAYLITE_USER = "dayliteUser";
+
 export function isDayliteKey(key: string): boolean {
-  return key.startsWith("dayliteTask_") || DAYLITE_KEY_ITEMS.includes(key);
+  return key.startsWith("dayliteTask_") || key === DAYLITE_USER || DAYLITE_KEY_ITEMS.includes(key);
+}
+
+// Links point at task ids in one account, so a key for another account starts afresh, while a
+// new key for the same account keeps them.
+export async function forgetLinksOfOtherAccount(userId: string): Promise<void> {
+  const stored = await chrome.storage.local.get(null);
+  if (stored[DAYLITE_USER] === userId) return;
+  if (stored[DAYLITE_USER]) {
+    await chrome.storage.local.remove(
+      Object.keys(stored).filter((k) => k.startsWith("dayliteTask_")),
+    );
+  }
+  await chrome.storage.local.set({ [DAYLITE_USER]: userId });
 }
 
 const seoul = tz("Asia/Seoul");
@@ -83,7 +99,8 @@ export async function syncDaylite(
     const key = dayliteTaskKey(a.id);
     const link = stored[key] as DayliteTaskLink | undefined;
     if (excluded.has(a.id)) {
-      if (link?.state !== "open") continue;
+      // A completed task goes too; one the user deleted in Daylite is not touched again.
+      if (!link || link.state === "deleted") continue;
       try {
         await gateway.deleteTask(link.taskId);
         counts.removed++;

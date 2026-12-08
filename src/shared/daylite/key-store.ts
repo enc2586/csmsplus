@@ -14,11 +14,17 @@ export const DAYLITE_KEY_ITEMS = [MODE_KEY, DATA_KEY, LOCKED_KEY];
 
 export type KeyStatus = { mode: KeyStorage | null; unlocked: boolean };
 
+// A key the last run found locked out (another account, or a new key in Daylite) is held but
+// not usable, so it counts as locked and can be replaced.
 export async function keyStatus(): Promise<KeyStatus> {
-  const { [MODE_KEY]: mode } = await chrome.storage.local.get(MODE_KEY);
+  const { [MODE_KEY]: mode, dayliteStatus } = await chrome.storage.local.get([
+    MODE_KEY,
+    "dayliteStatus",
+  ]);
+  const rejected = (dayliteStatus as { locked?: boolean } | undefined)?.locked === true;
   return {
     mode: (mode as KeyStorage | undefined) ?? null,
-    unlocked: (await loadDataKey()) !== null,
+    unlocked: !rejected && (await loadDataKey()) !== null,
   };
 }
 
@@ -43,19 +49,21 @@ export async function saveDataKey(key: DataKey, mode: KeyStorage, password = "")
   await chrome.storage.local.set({ [MODE_KEY]: mode, ...(locked && { [LOCKED_KEY]: locked }) });
 }
 
-// "Later" on the LMS unlock prompt holds until the browser closes, like the key itself.
-const PROMPT_DISMISSED = "dayliteUnlockDismissed";
+// LMS pages offer to unlock once per browser session: ignored or closed, it is not asked again
+// on every page, and the popup and settings still show the lock.
+const PROMPT_SHOWN = "dayliteUnlockPrompted";
 
-export function dismissUnlockPrompt(): Promise<void> {
-  return chrome.storage.session.set({ [PROMPT_DISMISSED]: true });
+// Marked by the prompt once it renders, since a page replaced right away never showed it.
+export function markUnlockPromptShown(): Promise<void> {
+  return chrome.storage.session.set({ [PROMPT_SHOWN]: true });
 }
 
-// The mode to ask for again on LMS pages, or null when nothing should be asked.
+// The mode to ask for on this LMS page, or null when nothing should be asked.
 export async function unlockPromptMode(): Promise<KeyStorage | null> {
   const { mode, unlocked } = await keyStatus();
   if (unlocked || (mode !== "session" && mode !== "password")) return null;
-  const { [PROMPT_DISMISSED]: dismissed } = await chrome.storage.session.get(PROMPT_DISMISSED);
-  return dismissed ? null : mode;
+  const { [PROMPT_SHOWN]: shown } = await chrome.storage.session.get(PROMPT_SHOWN);
+  return shown ? null : mode;
 }
 
 export async function unlockWithPassword(password: string): Promise<void> {

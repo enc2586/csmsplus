@@ -288,11 +288,10 @@ test("LMS pages offer to unlock a locked key, out of the page's reach", async ({
   await expect(frameElement).toHaveCount(0);
   await expect(page.locator("#daylite-key-status")).toBeVisible();
 
-  // "Later" holds until the browser closes.
+  // Asked once per browser session: left unanswered, the next page does not ask again.
   await restartBrowser(worker);
   await lms.reload();
-  await (await promptShown(lms)).getByRole("button", { name: "나중에" }).click();
-  await expect(frameElement).toHaveCount(0);
+  await promptShown(lms);
   await lms.reload();
   await lms.waitForLoadState("networkidle");
   await expect(frameElement).toHaveCount(0);

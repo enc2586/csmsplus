@@ -2,12 +2,15 @@ import { KeyRound, LockOpen } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import {
   DAYLITE_KEY_ITEMS,
-  forgetDataKey,
   keyStatus,
   type KeyStatus,
   type KeyStorage,
 } from "../shared/daylite/key-store.ts";
-import type { DayliteUnlockRequest, DayliteUnlockResponse } from "../shared/messages.ts";
+import type {
+  DayliteForgetRequest,
+  DayliteUnlockRequest,
+  DayliteUnlockResponse,
+} from "../shared/messages.ts";
 import { Button } from "../ui/shadcn/button.tsx";
 import { Input } from "../ui/shadcn/input.tsx";
 import { Label } from "../ui/shadcn/label.tsx";
@@ -38,7 +41,7 @@ function useKeyStatus(): KeyStatus | null {
   useEffect(() => {
     const load = () => void keyStatus().then(setStatus);
     const onChanged = (changes: Record<string, unknown>) =>
-      DAYLITE_KEY_ITEMS.some((key) => key in changes) && load();
+      [...DAYLITE_KEY_ITEMS, "dayliteStatus"].some((key) => key in changes) && load();
     load();
     chrome.storage.onChanged.addListener(onChanged);
     return () => chrome.storage.onChanged.removeListener(onChanged);
@@ -104,7 +107,9 @@ export function DayliteKeyPanel({ token, disabled }: { token: string; disabled: 
               id="daylite-forget"
               variant="outline"
               size="sm"
-              onClick={() => void forgetDataKey()}
+              onClick={() =>
+                void chrome.runtime.sendMessage<DayliteForgetRequest>({ action: "dayliteForget" })
+              }
             >
               키 지우기
             </Button>

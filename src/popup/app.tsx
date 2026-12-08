@@ -29,7 +29,7 @@ export function App() {
       void Promise.all([keyStatus(), chrome.storage.local.get("dayliteStatus")]).then(
         ([key, { dayliteStatus }]) =>
           // Locked when a key was set up and is gone (browser restarted), or when a run found
-          // the account encrypted before any key was set up.
+          // the account encrypted without a key it accepts.
           setDayliteLocked(
             !key.unlocked &&
               (key.mode !== null || (dayliteStatus as DayliteStatus | undefined)?.locked === true),

@@ -3,7 +3,13 @@ import { parse } from "date-fns";
 import { installFakeChrome } from "../../test-utils/fake-chrome.ts";
 import type { ListedAssignment } from "../assignment/groups.ts";
 import { type DayliteGateway, DayliteGoneError } from "./client.ts";
-import { dayliteTaskFields, dayliteTaskKey, syncDaylite, toDayliteDeadline } from "./sync.ts";
+import {
+  dayliteTaskFields,
+  dayliteTaskKey,
+  forgetLinksOfOtherAccount,
+  syncDaylite,
+  toDayliteDeadline,
+} from "./sync.ts";
 
 const now = parse("2026-09-30 12:00", "yyyy-MM-dd HH:mm", 0).getTime();
 const item = (id: string, deadline: string | null, isSubmitted = false): ListedAssignment => ({
@@ -165,6 +171,30 @@ describe("syncDaylite", () => {
     expect(await syncDaylite(a, new Set(["1"]), gateway, "P1", now)).toMatchObject({
       removed: 0,
     });
+    expect(store).not.toHaveProperty(dayliteTaskKey("1"));
+  });
+
+  it("deletes a completed task when its assignment is excluded", async () => {
+    const { gateway, calls } = fakeDaylite();
+    const a = [item("1", "2026-10-10 23:59")];
+    await syncDaylite(a, new Set(), gateway, "P1", now);
+    await syncDaylite([item("1", "2026-10-10 23:59", true)], new Set(), gateway, "P1", now);
+    calls.length = 0;
+    expect(await syncDaylite(a, new Set(["1"]), gateway, "P1", now)).toMatchObject({
+      removed: 1,
+    });
+    expect(calls).toEqual(["delete t1"]);
+    expect(store).not.toHaveProperty(dayliteTaskKey("1"));
+  });
+
+  it("forgets the task links of another Daylite account", async () => {
+    const { gateway } = fakeDaylite();
+    await syncDaylite([item("1", null)], new Set(), gateway, "P1", now);
+    await forgetLinksOfOtherAccount("u1");
+    expect(store).toHaveProperty(dayliteTaskKey("1"));
+    await forgetLinksOfOtherAccount("u1");
+    expect(store).toHaveProperty(dayliteTaskKey("1"));
+    await forgetLinksOfOtherAccount("u2");
     expect(store).not.toHaveProperty(dayliteTaskKey("1"));
   });
 

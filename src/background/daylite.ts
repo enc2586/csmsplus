@@ -7,13 +7,18 @@ import {
 } from "../shared/daylite/client.ts";
 import { recordCipher, unwrapDataKey, WrongSecretError } from "../shared/daylite/crypto.ts";
 import {
+  forgetDataKey,
   loadDataKey,
   saveDataKey,
   unlockPromptMode,
   unlockWithPassword,
 } from "../shared/daylite/key-store.ts";
 import { loadOptions } from "../shared/options.ts";
-import { type DayliteStatus, syncDaylite } from "../shared/daylite/sync.ts";
+import {
+  type DayliteStatus,
+  forgetLinksOfOtherAccount,
+  syncDaylite,
+} from "../shared/daylite/sync.ts";
 import type {
   DayliteProjectsResponse,
   DaylitePromptResponse,
@@ -31,7 +36,8 @@ function describe(error: unknown): string {
 // Asked on every run, so turning encryption on or off in Daylite is followed without setup.
 async function gatewayFor(token: string) {
   const encryption = await fetchEncryption(token);
-  if (encryption.state === "off") return createDayliteGateway(token);
+  const userId = encryption.user_id;
+  if (encryption.state === "off") return { userId, gateway: createDayliteGateway(token) };
   if (encryption.state !== "on") {
     throw new DayliteError(
       409,
@@ -46,7 +52,7 @@ async function gatewayFor(token: string) {
   ) {
     throw new DayliteLockedError();
   }
-  return createDayliteGateway(token, undefined, recordCipher(key));
+  return { userId, gateway: createDayliteGateway(token, undefined, recordCipher(key)) };
 }
 
 async function run(): Promise<DayliteStatus | null> {
@@ -57,7 +63,9 @@ async function run(): Promise<DayliteStatus | null> {
 
   let dayliteStatus: DayliteStatus;
   try {
-    const gateway = await gatewayFor(token);
+    const { userId, gateway } = await gatewayFor(token);
+    // Here rather than in gatewayFor, so trying a key in the project picker forgets nothing.
+    if (userId) await forgetLinksOfOtherAccount(userId);
     const counts = await syncDaylite(assignments, excluded, gateway, projectId || null, Date.now());
     dayliteStatus = { state: "ok", at: Date.now(), ...counts };
   } catch (error) {
@@ -86,22 +94,35 @@ export async function listDayliteProjects(token: string): Promise<DayliteProject
     return { error: "Daylite 접근 권한이 없습니다." };
   }
   try {
-    return { projects: await (await gatewayFor(token)).listProjects() };
+    return { projects: await (await gatewayFor(token)).gateway.listProjects() };
   } catch (error) {
     return { error: describe(error) };
   }
 }
 
+// Key changes run one at a time, so a slow unlock cannot write its key over one saved or
+// forgotten after it started.
+let keyQueue: Promise<unknown> = Promise.resolve();
+function changeKey<T>(change: () => Promise<T>): Promise<T> {
+  const next = keyQueue.then(change, change);
+  keyQueue = next.catch(() => {});
+  return next;
+}
+
+export function forgetDayliteKey(): Promise<void> {
+  return changeKey(forgetDataKey);
+}
+
 export async function unlockDaylite(request: DayliteUnlockRequest): Promise<DayliteUnlockResponse> {
   try {
     if (request.action === "dayliteUnlockPassword") {
-      await unlockWithPassword(request.password);
+      await changeKey(() => unlockWithPassword(request.password));
     } else {
       if (!(await chrome.permissions.contains({ origins: [DAYLITE_ORIGIN] }))) {
         return { error: "Daylite 접근 권한이 없습니다." };
       }
       const key = await unwrapDataKey(request.passphrase, await fetchEncryption(request.token));
-      await saveDataKey(key, request.storage, request.password);
+      await changeKey(() => saveDataKey(key, request.storage, request.password));
     }
   } catch (error) {
     if (error instanceof WrongSecretError) {
@@ -114,12 +135,21 @@ export async function unlockDaylite(request: DayliteUnlockRequest): Promise<Dayl
     }
     return { error: describe(error) };
   }
-  // Tasks held back while locked go out now rather than at the next sync.
-  void runDaylite();
+  // Tasks held back while locked go out now, and the run replaces the locked status, which
+  // marks a key the account rejected.
+  await runDaylite();
   return { ok: true };
 }
 
+// Asked only for an encrypted account: after encryption is turned off a saved mode is moot.
 export async function daylitePrompt(): Promise<DaylitePromptResponse> {
   const { daylite } = await loadOptions();
-  return daylite.enable && daylite.token ? unlockPromptMode() : null;
+  if (!daylite.enable || !daylite.token) return null;
+  const mode = await unlockPromptMode();
+  if (!mode) return null;
+  try {
+    return (await fetchEncryption(daylite.token)).state === "on" ? mode : null;
+  } catch {
+    return null;
+  }
 }
