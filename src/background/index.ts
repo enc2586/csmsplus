@@ -1,5 +1,12 @@
 import { watchOptions } from "../shared/options.ts";
 import { BADGE_ALARM, updateBadge } from "./badge.ts";
+import {
+  daylitePrompt,
+  forgetDayliteKey,
+  listDayliteProjects,
+  runDaylite,
+  unlockDaylite,
+} from "./daylite.ts";
 import { listenForReminderClicks, sendReminders } from "./reminders.ts";
 import { runSync, SYNC_ALARM, scheduleSync } from "./sync.ts";
 import { listTodoistLabels, runTodoist } from "./todoist.ts";
@@ -28,6 +35,16 @@ chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
     void runTodoist().then(sendResponse);
   } else if (request.action === "todoistLabels") {
     void listTodoistLabels(request.token).then(sendResponse);
+  } else if (request.action === "syncDaylite") {
+    void runDaylite().then(sendResponse);
+  } else if (request.action === "dayliteProjects") {
+    void listDayliteProjects(request.token).then(sendResponse);
+  } else if (request.action === "dayliteUnlock" || request.action === "dayliteUnlockPassword") {
+    void unlockDaylite(request).then(sendResponse);
+  } else if (request.action === "dayliteForget") {
+    void forgetDayliteKey().then(sendResponse);
+  } else if (request.action === "daylitePrompt") {
+    void daylitePrompt().then(sendResponse);
   } else {
     return;
   }
@@ -65,5 +82,6 @@ chrome.storage.onChanged.addListener((changes, area) => {
   // Excluding an assignment removes its task right away instead of at the next sync.
   if (Object.keys(changes).some((key) => key.startsWith("excludedAssignment_"))) {
     void runTodoist();
+    void runDaylite();
   }
 });

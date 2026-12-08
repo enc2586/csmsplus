@@ -21,8 +21,10 @@ import {
 import { Switch } from "../ui/shadcn/switch.tsx";
 import { msToNaturalLanguage } from "./duration.ts";
 import { LabelPicker } from "./label-picker.tsx";
+import { DayliteKeyPanel } from "./daylite-key-panel.tsx";
+import { ProjectPicker } from "./project-picker.tsx";
 import { SaveBar } from "./save-bar.tsx";
-import { syncTodoistWithToast } from "../ui/todoist-toast.ts";
+import { DAYLITE, type SyncService, syncWithToast, TODOIST } from "../ui/sync-toast.ts";
 
 type NumberField =
   | "urgentThresholdHours"
@@ -135,20 +137,21 @@ function WithUnit({ unit, children }: { unit: string; children: ReactNode }) {
 
 const numberInput = cn("w-28 text-right");
 
-function TodoistStatusLine() {
+function SyncStatusLine({ service }: { service: SyncService }) {
+  const key = `${service.name.toLowerCase()}Status`;
   const [status, setStatus] = useState<TodoistStatus | null>(null);
   // Read once on mount because render must stay pure.
   const [now] = useState(() => Date.now());
   useEffect(() => {
     const load = () =>
       void chrome.storage.local
-        .get("todoistStatus")
-        .then(({ todoistStatus }) => setStatus((todoistStatus as TodoistStatus) ?? null));
-    const onChanged = (changes: Record<string, unknown>) => "todoistStatus" in changes && load();
+        .get(key)
+        .then((stored) => setStatus((stored[key] as TodoistStatus) ?? null));
+    const onChanged = (changes: Record<string, unknown>) => key in changes && load();
     load();
     chrome.storage.onChanged.addListener(onChanged);
     return () => chrome.storage.onChanged.removeListener(onChanged);
-  }, []);
+  }, [key]);
   if (!status) return null;
   const when = formatDistance(status.at, Math.max(now, status.at), { addSuffix: true, locale: ko });
   return (
@@ -159,7 +162,7 @@ function TodoistStatusLine() {
       )}
     >
       {status.state === "ok"
-        ? `${when} Todoist와 동기화했습니다.`
+        ? `${when} ${service.name}와 동기화했습니다.`
         : `${when} 동기화 실패: ${status.message}`}
     </p>
   );
@@ -207,6 +210,11 @@ export function SettingsTab() {
       ...draft,
       options: { ...draft.options, todoist: { ...draft.options.todoist, ...patch } },
     });
+  const editDaylite = (patch: Partial<Options["daylite"]>) =>
+    edit({
+      ...draft,
+      options: { ...draft.options, daylite: { ...draft.options.daylite, ...patch } },
+    });
   const number = (field: NumberField) => ({
     id: field === "urgentThresholdHours" ? `tracker-${field}` : `advanced-${field}`,
     type: "number",
@@ -231,17 +239,27 @@ export function SettingsTab() {
     await saveOptions(next);
     setInstantHide(true);
     setDirty(false);
-    const before = savedRef.current?.todoist;
+    const before = savedRef.current;
     savedRef.current = next;
-    // Turning Todoist on or pointing it elsewhere syncs right away, so the user sees it work
+    // Turning a service on or pointing it elsewhere syncs right away, so the user sees it work
     // instead of waiting for the next background sync.
     const { enable, token, projectName } = next.todoist;
+    const todoist = before?.todoist;
     if (
       enable &&
       token &&
-      (!before?.enable || before.token !== token || before.projectName !== projectName)
+      (!todoist?.enable || todoist.token !== token || todoist.projectName !== projectName)
     ) {
-      void syncTodoistWithToast();
+      void syncWithToast(TODOIST);
+    }
+    const daylite = next.daylite;
+    const was = before?.daylite;
+    if (
+      daylite.enable &&
+      daylite.token &&
+      (!was?.enable || was.token !== daylite.token || was.projectId !== daylite.projectId)
+    ) {
+      void syncWithToast(DAYLITE);
     }
   };
 
@@ -452,7 +470,57 @@ export function SettingsTab() {
             onChange={(labels) => editTodoist({ labels })}
           />
         </OptionItem>
-        <TodoistStatusLine />
+        <SyncStatusLine service={TODOIST} />
+      </Section>
+
+      <Section title="Daylite 연동">
+        <OptionItem
+          id="daylite-enable"
+          label="Daylite에 과제 추가"
+          description="제출하지 않은 과제를 고른 프로젝트의 과목별 섹션에 Daylite 작업으로 만들고, LMS 마감 시각을 마감 기한(deadline)으로 넣습니다. 제출하면 완료 처리하고, 추적 제외하면 삭제합니다. 켤 때 Daylite 접근 권한을 요청합니다."
+        >
+          <Switch
+            id="daylite-enable"
+            checked={draft.options.daylite.enable}
+            onCheckedChange={withPermission({ origins: ["https://api.daylite.me/*"] }, (enable) =>
+              editDaylite({ enable }),
+            )}
+          />
+        </OptionItem>
+        <OptionItem
+          sub
+          id="daylite-token"
+          label="API 키"
+          description="Daylite 설정 → Developer에서 만듭니다. 이 브라우저에만 저장됩니다."
+        >
+          <Input
+            id="daylite-token"
+            type="password"
+            autoComplete="off"
+            className="w-60"
+            value={draft.options.daylite.token}
+            onChange={(event) => editDaylite({ token: event.target.value.trim() })}
+          />
+        </OptionItem>
+        <OptionItem
+          sub
+          id="daylite-project"
+          label="프로젝트"
+          description="작업을 넣을 Daylite 프로젝트입니다. Inbox를 고르면 과목별 섹션 없이 Inbox에 넣습니다. 바꾸면 이후 새로 만드는 작업부터 적용됩니다."
+        >
+          <ProjectPicker
+            id="daylite-project"
+            token={draft.options.daylite.token}
+            disabled={!draft.options.daylite.enable || !draft.options.daylite.token}
+            value={{ id: draft.options.daylite.projectId, name: draft.options.daylite.projectName }}
+            onChange={({ id, name }) => editDaylite({ projectId: id, projectName: name })}
+          />
+        </OptionItem>
+        <DayliteKeyPanel
+          token={draft.options.daylite.token}
+          disabled={!draft.options.daylite.enable || !draft.options.daylite.token}
+        />
+        <SyncStatusLine service={DAYLITE} />
       </Section>
 
       <Section title="고급 설정">

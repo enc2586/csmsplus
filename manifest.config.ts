@@ -9,7 +9,7 @@ const manifest = {
   permissions: ["storage", "alarms", "offscreen"],
   // Requested from the options page when reminders are turned on, so updating never prompts.
   optional_permissions: ["notifications"],
-  optional_host_permissions: ["https://api.todoist.com/*"],
+  optional_host_permissions: ["https://api.todoist.com/*", "https://api.daylite.me/*"],
   action: {
     default_popup: "src/popup/index.html",
     default_icon: {
@@ -39,11 +39,20 @@ const manifest = {
       js: ["src/content/assignment-page/index.ts"],
     },
     {
+      matches: ["https://lms.gist.ac.kr/*"],
+      js: ["src/content/daylite-unlock/index.ts"],
+    },
+    {
       // As early as possible, so pages flash white for as short a time as possible.
       matches: ["https://lms.gist.ac.kr/*"],
       js: ["src/content/lms-theme/index.ts"],
       run_at: "document_start",
     },
+  ],
+  // The Daylite unlock prompt is an extension page framed into LMS pages, so the page's own
+  // scripts never see what is typed into it.
+  web_accessible_resources: [
+    { resources: ["src/daylite-unlock/index.html"], matches: ["https://lms.gist.ac.kr/*"] },
   ],
   icons: {
     16: "assets/icons/icon16.png",

@@ -6,6 +6,7 @@ test("options page saves settings and clears only cached assignments", async ({
   storage,
 }) => {
   await storage.set({
+    "dayliteTask_u1:1": { taskId: "existing" },
     assignment_1: { id: "1", timestamp: Date.now() },
     excludedAssignment_6: true,
     notified_1_24: true,
@@ -35,7 +36,7 @@ test("options page saves settings and clears only cached assignments", async ({
   await page.locator("#clear-cache-btn").click();
   await expect
     .poll(async () => Object.keys(await storage.get()).sort())
-    .toEqual(["excludedAssignment_6", "notified_1_24", "options"]);
+    .toEqual(["dayliteTask_u1:1", "excludedAssignment_6", "notified_1_24", "options"]);
 
   await page.locator("nav").getByText("Patch Notes").click();
   // A released version, so the text does not change with upcoming notes.
@@ -75,7 +76,7 @@ test("turning Todoist on syncs right away and reports the result", async ({
     .toEqual([{ action: "syncTodoist" }]);
 });
 
-test("Todoist labels are picked from the user's labels or typed in", async ({
+test("Todoist labels can be retried, picked or typed in", async ({
   context,
   extensionId,
   storage,
@@ -84,10 +85,15 @@ test("Todoist labels are picked from the user's labels or typed in", async ({
   await page.goto(`chrome-extension://${extensionId}/src/options/index.html`);
   await page.evaluate(() => {
     chrome.permissions.request = async () => true;
-    chrome.runtime.sendMessage = (async (request: { action: string }) =>
-      request.action === "todoistLabels"
-        ? { labels: ["과제", "CSMS+", "시험"] }
-        : null) as typeof chrome.runtime.sendMessage;
+    const labelTokens: string[] = [];
+    Object.assign(window, { labelTokens });
+    chrome.runtime.sendMessage = (async (request: { action: string; token: string }) => {
+      if (request.action !== "todoistLabels") return null;
+      labelTokens.push(request.token);
+      return labelTokens.length === 1
+        ? { error: "Todoist 접근 권한이 없습니다." }
+        : { labels: ["과제", "CSMS+", "시험"] };
+    }) as typeof chrome.runtime.sendMessage;
   });
 
   const picker = page.locator("#todoist-labels");
@@ -96,8 +102,15 @@ test("Todoist labels are picked from the user's labels or typed in", async ({
   await page.locator("#todoist-token").fill("token");
   await picker.click();
   const list = page.locator("[data-slot=command]");
+  await expect(list.getByText("Todoist 접근 권한이 없습니다.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
+  await picker.click();
   // CSMS+ is always added, so it is not offered.
   await expect(list.getByRole("option")).toHaveText(["과제", "시험"]);
+  expect(
+    await page.evaluate(() => (window as unknown as { labelTokens: string[] }).labelTokens),
+  ).toEqual(["token", "token"]);
   await list.getByRole("option", { name: "과제" }).click();
   await list.getByRole("combobox").fill("주간");
   await list.getByRole("option", { name: '"주간" 새 라벨로 추가' }).click();

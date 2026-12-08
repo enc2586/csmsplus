@@ -34,8 +34,13 @@ export default defineConfig({
     },
   },
   build: {
-    // Not referenced from the manifest, so CRXJS would not build it on its own.
-    rollupOptions: { input: { offscreen: "src/offscreen/index.html" } },
+    // Not entry points CRXJS builds on its own (one is only a web-accessible resource).
+    rollupOptions: {
+      input: {
+        offscreen: "src/offscreen/index.html",
+        "daylite-unlock": "src/daylite-unlock/index.html",
+      },
+    },
   },
   plugins: [react(), tailwindcss(), crx({ manifest })],
   test: {
