@@ -1,0 +1,181 @@
+import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { parse } from "date-fns";
+import { installFakeChrome } from "../../test-utils/fake-chrome.ts";
+import type { ListedAssignment } from "../assignment/groups.ts";
+import { type DayliteGateway, DayliteGoneError } from "./client.ts";
+import { dayliteTaskFields, dayliteTaskKey, syncDaylite, toDayliteDeadline } from "./sync.ts";
+
+const now = parse("2026-09-30 12:00", "yyyy-MM-dd HH:mm", 0).getTime();
+const item = (id: string, deadline: string | null, isSubmitted = false): ListedAssignment => ({
+  id,
+  url: `https://lms.gist.ac.kr/mod/assign/view.php?id=${id}`,
+  title: `과제 ${id}`,
+  courseName: "자료구조",
+  professor: "",
+  deadline,
+  isSubmitted,
+});
+
+function fakeDaylite() {
+  const calls: string[] = [];
+  const gone = new Set<string>();
+  let next = 1;
+  const check = (taskId: string) => {
+    if (gone.has(taskId)) throw new DayliteGoneError(404, "Task not found.");
+  };
+  const gateway: DayliteGateway = {
+    async listProjects() {
+      return [];
+    },
+    async findOrCreateSection(projectId, name) {
+      calls.push(`section ${projectId} ${name}`);
+      return `s-${name}`;
+    },
+    async addTask(projectId, sectionId, fields) {
+      calls.push(
+        `add ${projectId}/${sectionId} ${fields.title} ${JSON.stringify(fields.deadline)}`,
+      );
+      return `t${next++}`;
+    },
+    async updateTask(taskId, fields) {
+      check(taskId);
+      calls.push(`update ${taskId} ${JSON.stringify(fields)}`);
+    },
+    async closeTask(taskId) {
+      check(taskId);
+      calls.push(`close ${taskId}`);
+    },
+    async deleteTask(taskId) {
+      check(taskId);
+      calls.push(`delete ${taskId}`);
+    },
+  };
+  return { gateway, calls, gone };
+}
+
+describe("toDayliteDeadline", () => {
+  it("keeps the LMS date and time", () => {
+    expect(toDayliteDeadline("2026-10-10 23:59")).toEqual({ date: "2026-10-10", time: "23:59" });
+    expect(toDayliteDeadline("2025년 12월 10일 (수) 9:05")).toEqual({
+      date: "2025-12-10",
+      time: "09:05",
+    });
+    expect(toDayliteDeadline(null)).toBeNull();
+    expect(toDayliteDeadline("마감 없음")).toBeNull();
+  });
+});
+
+describe("syncDaylite", () => {
+  let store: Record<string, unknown>;
+  beforeEach(() => {
+    store = installFakeChrome().store;
+  });
+
+  it("adds open assignments once under their course in the chosen project", async () => {
+    const { gateway, calls } = fakeDaylite();
+    const assignments = [
+      item("1", "2026-10-10 23:59"),
+      item("2", null),
+      item("3", "2026-09-29 12:00"), // already overdue: not added late
+      item("4", "2026-10-10 23:59", true), // submitted
+      item("5", "2026-10-10 23:59"), // excluded
+      { ...item("6", null), courseName: "" },
+    ];
+    expect(await syncDaylite(assignments, new Set(["5"]), gateway, "P1", now)).toEqual({
+      added: 3,
+      updated: 0,
+      closed: 0,
+      removed: 0,
+    });
+    await syncDaylite(assignments, new Set(["5"]), gateway, "P1", now);
+    expect(calls).toEqual([
+      "section P1 자료구조",
+      'add P1/s-자료구조 과제 1 {"date":"2026-10-10","time":"23:59"}',
+      "add P1/s-자료구조 과제 2 null",
+      "add P1/null 과제 6 null",
+    ]);
+    expect(store[dayliteTaskKey("1")]).toMatchObject({
+      taskId: "t1",
+      deadline: { date: "2026-10-10", time: "23:59" },
+      state: "open",
+    });
+  });
+
+  it("puts tasks in the Inbox without sections when no project is chosen", async () => {
+    const { gateway, calls } = fakeDaylite();
+    await syncDaylite([item("1", null)], new Set(), gateway, null, now);
+    expect(calls).toEqual(["add null/null 과제 1 null"]);
+  });
+
+  it("moves the deadline, completes on submission and respects deleted tasks", async () => {
+    const { gateway, calls, gone } = fakeDaylite();
+    await syncDaylite(
+      [item("1", "2026-10-10 23:59"), item("2", "2026-10-11 23:59"), item("3", "2026-10-12 23:59")],
+      new Set(),
+      gateway,
+      "P1",
+      now,
+    );
+    calls.length = 0;
+    gone.add("t3");
+
+    const later = [
+      item("1", "2026-10-12 18:00"),
+      item("2", "2026-10-11 23:59", true),
+      item("3", "2026-10-15 23:59"),
+    ];
+    expect(await syncDaylite(later, new Set(), gateway, "P1", now)).toEqual({
+      added: 0,
+      updated: 1,
+      closed: 1,
+      removed: 0,
+    });
+    await syncDaylite(later, new Set(), gateway, "P1", now);
+    const { deadline, description } = dayliteTaskFields(later[0]!);
+    expect(calls).toEqual([`update t1 ${JSON.stringify({ deadline, description })}`, "close t2"]);
+    expect(store[dayliteTaskKey("2")]).toMatchObject({ state: "closed" });
+    expect(store[dayliteTaskKey("3")]).toMatchObject({ state: "deleted" });
+  });
+
+  it("deletes the task of an excluded assignment and adds it back when tracked again", async () => {
+    const { gateway, calls } = fakeDaylite();
+    const a = [item("1", "2026-10-10 23:59")];
+    await syncDaylite(a, new Set(), gateway, "P1", now);
+    calls.length = 0;
+
+    expect(await syncDaylite(a, new Set(["1"]), gateway, "P1", now)).toMatchObject({
+      removed: 1,
+    });
+    expect(store).not.toHaveProperty(dayliteTaskKey("1"));
+    // Excluded and never added: nothing is created.
+    await syncDaylite(a, new Set(["1"]), gateway, "P1", now);
+    await syncDaylite(a, new Set(), gateway, "P1", now);
+    expect(calls).toEqual([
+      "delete t1",
+      "section P1 자료구조",
+      'add P1/s-자료구조 과제 1 {"date":"2026-10-10","time":"23:59"}',
+    ]);
+  });
+
+  it("forgets an excluded assignment's task the user already deleted", async () => {
+    const { gateway, gone } = fakeDaylite();
+    const a = [item("1", null)];
+    await syncDaylite(a, new Set(), gateway, "P1", now);
+    gone.add("t1");
+    expect(await syncDaylite(a, new Set(["1"]), gateway, "P1", now)).toMatchObject({
+      removed: 0,
+    });
+    expect(store).not.toHaveProperty(dayliteTaskKey("1"));
+  });
+
+  it("stops with an error when the chosen project is gone", async () => {
+    const { gateway } = fakeDaylite();
+    gateway.findOrCreateSection = async () => {
+      throw new DayliteGoneError(404, "Project not found.");
+    };
+    await expect(syncDaylite([item("1", null)], new Set(), gateway, "P1", now)).rejects.toThrow(
+      "Project not found.",
+    );
+    expect(store).not.toHaveProperty(dayliteTaskKey("1"));
+  });
+});

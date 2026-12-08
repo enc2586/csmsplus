@@ -39,6 +39,13 @@ const optionsSchema = z.object({
     projectName: z.catch(z.string().check(z.minLength(1)), "CSMS+"),
     labels: z.catch(z.array(z.string()), []),
   }),
+  daylite: section({
+    enable: flag(false),
+    token: z.catch(z.string(), ""),
+    // "" is the Inbox. The name is kept only to show the choice without asking Daylite.
+    projectId: z.catch(z.string(), ""),
+    projectName: z.catch(z.string(), ""),
+  }),
   appearance: section({
     darkMode: z.catch(z.enum(["off", "on", "system"]), "off"),
   }),

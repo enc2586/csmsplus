@@ -11,7 +11,7 @@ import { cn } from "../ui/cn.ts";
 import { Alert, AlertDescription, AlertTitle } from "../ui/shadcn/alert.tsx";
 import { Button } from "../ui/shadcn/button.tsx";
 import { Toaster } from "../ui/shadcn/sonner.tsx";
-import { todoistChanges, toastTodoist } from "../ui/todoist-toast.ts";
+import { DAYLITE, syncChanges, toastSync, TODOIST } from "../ui/sync-toast.ts";
 import type { TodoistStatus } from "../shared/todoist/sync.ts";
 
 export function App() {
@@ -34,15 +34,20 @@ export function App() {
     try {
       const request: SyncRequest = { action: "syncNow" };
       await chrome.runtime.sendMessage(request);
-      const { todoistStatus } = await chrome.storage.local.get("todoistStatus");
-      const status = todoistStatus as TodoistStatus | undefined;
-      // Stays quiet when Todoist had nothing to change; a refresh is not about Todoist.
-      if (
-        status &&
-        status.at >= startedAt &&
-        (status.state === "error" || todoistChanges(status).length)
-      ) {
-        toastTodoist(status);
+      const stored = await chrome.storage.local.get(["todoistStatus", "dayliteStatus"]);
+      for (const [name, status] of [
+        [TODOIST.name, stored.todoistStatus],
+        [DAYLITE.name, stored.dayliteStatus],
+      ] as const) {
+        const result = status as TodoistStatus | undefined;
+        // Stays quiet when nothing changed; a refresh is not about Todoist or Daylite.
+        if (
+          result &&
+          result.at >= startedAt &&
+          (result.state === "error" || syncChanges(result).length)
+        ) {
+          toastSync(name, result);
+        }
       }
     } finally {
       setSyncing(false);

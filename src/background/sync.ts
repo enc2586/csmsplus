@@ -4,6 +4,7 @@ import { loadOptions } from "../shared/options.ts";
 import type { PageLoader } from "../shared/sync/pages.ts";
 import { type SyncStatus, syncAll } from "../shared/sync/sync-all.ts";
 import { sendReminders } from "./reminders.ts";
+import { runDaylite } from "./daylite.ts";
 import { runTodoist } from "./todoist.ts";
 
 const OFFSCREEN_URL = "src/offscreen/index.html";
@@ -52,10 +53,10 @@ export function runSync(): Promise<SyncStatus> {
         queue: createFetchQueue(options.advanced.fetchInterval),
         options,
       });
-      // Reminders and Todoist act on fresh data only; a failed sync leaves them for next time.
+      // Reminders, Todoist and Daylite act on fresh data only; a failed sync leaves them for next time.
       if (status.state === "ok") {
         await sendReminders();
-        await runTodoist();
+        await Promise.all([runTodoist(), runDaylite()]);
       }
       return status;
     } finally {

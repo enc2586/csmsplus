@@ -25,6 +25,7 @@ GIST LMS(Coursemos)의 사용자 경험을 향상시키는 Chrome/Edge 확장 �
 - **툴바 팝업**: 확장 프로그램 아이콘을 누르면 다가오는 마감 목록을 보여 주고, 바로 새로고침할 수 있습니다. 아이콘 배지에 마감 임박 과제 수를 표시합니다.
 - **마감 알림**: 설정에서 켜면 마감 24시간 전과 3시간 전(변경 가능)에 데스크톱 알림을 보냅니다. 알림 권한은 켤 때만 요청합니다.
 - **Todoist 연동**: 개인 API 토큰을 넣으면 제출하지 않은 과제를 Todoist 태스크로 만듭니다. LMS 마감 전날을 Todoist deadline으로 넣고, 원래 마감 시각은 설명에 적습니다. 제출하면 태스크를 완료 처리합니다.
+- **Daylite 연동**: 개인 API 키를 넣고 프로젝트(또는 Inbox)를 고르면 제출하지 않은 과제를 과목별 섹션에 Daylite 작업으로 만듭니다. LMS 마감 시각을 그대로 마감 기한(deadline)으로 넣고, 제출하면 완료 처리하고, 추적 제외하면 삭제합니다. 추적 제외한 과제는 새로 만들지 않습니다.
 
 ### 3. 화면
 - **LMS 다크 모드**: 설정에서 켬, 끔, 시스템 설정 따름을 고를 수 있습니다. [Dark Reader](https://github.com/darkreader/darkreader) 엔진을 사용합니다.
@@ -86,7 +87,7 @@ bun run release
 ├── assets/icons/                       # 확장 프로그램 아이콘
 ├── demo/                               # 기능 예시 이미지
 ├── src/
-│   ├── background/                     # 서비스 워커: 동기화 알람, 배지, 알림, Todoist, 이미지 다운로드 중계
+│   ├── background/                     # 서비스 워커: 동기화 알람, 배지, 알림, Todoist, Daylite, 이미지 다운로드 중계
 │   ├── offscreen/                      # 서비스 워커 대신 HTML을 파싱하는 offscreen 문서
 │   ├── content/                        # LMS 페이지에 붙는 content script
 │   │   ├── mount.tsx                   # Shadow DOM에 React 화면을 붙이는 공통 함수
@@ -102,6 +103,7 @@ bun run release
 │   │   ├── options.ts                  # 설정 기본값과 검증
 │   │   ├── assignment/                 # 상태 판정, 과제 페이지 파싱, 캐시, 추적 제외, 알림 시점
 │   │   ├── sync/                       # 강좌·과제 페이지 파싱과 동기화
+│   │   ├── daylite/                    # Daylite 클라이언트와 동기화 규칙
 │   │   └── todoist/                    # Todoist 클라이언트와 동기화 규칙
 │   ├── ui/                             # 여러 화면이 함께 쓰는 컴포넌트와 cn()
 │   │   └── shadcn/                     # shadcn/ui 컴포넌트
