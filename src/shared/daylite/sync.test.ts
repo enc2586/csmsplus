@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { parse } from "date-fns";
 import { installFakeChrome } from "../../test-utils/fake-chrome.ts";
 import type { ListedAssignment } from "../assignment/groups.ts";
 import { type DayliteGateway, DayliteGoneError } from "./client.ts";
 import { dayliteTaskFields, dayliteTaskKey, syncDaylite, toDayliteDeadline } from "./sync.ts";
 
-const now = parse("2026-09-30 12:00", "yyyy-MM-dd HH:mm", 0).getTime();
+const now = Date.parse("2026-09-30T12:00:00+09:00");
 const item = (id: string, deadline: string | null, isSubmitted = false): ListedAssignment => ({
   id,
   url: `https://lms.gist.ac.kr/mod/assign/view.php?id=${id}`,
@@ -99,6 +98,16 @@ describe("syncDaylite", () => {
       deadline: { date: "2026-10-10", time: "23:59" },
       state: "open",
     });
+  });
+
+  it("uses the Seoul deadline to decide whether to add an assignment", async () => {
+    const { gateway, calls } = fakeDaylite();
+    const deadline = "2026-12-08 18:00";
+    const due = Date.parse("2026-12-08T18:00:00+09:00");
+    await syncDaylite([item("1", deadline)], new Set(), gateway, null, due + 1, "u1");
+    expect(calls).toEqual([]);
+    await syncDaylite([item("1", deadline)], new Set(), gateway, null, due, "u1");
+    expect(calls).toEqual(['add null/null 과제 1 {"date":"2026-12-08","time":"18:00"}']);
   });
 
   it("puts tasks in the Inbox without sections when no project is chosen", async () => {

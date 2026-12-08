@@ -1,7 +1,7 @@
 import { tz } from "@date-fns/tz";
 import { format, isBefore, isValid, parse } from "date-fns";
 import type { ListedAssignment } from "../assignment/groups.ts";
-import { deadlineFields, formatDeadline, parseDeadline } from "../assignment/status.ts";
+import { deadlineFields, formatDeadline } from "../assignment/status.ts";
 import type { TodoistCounts, TodoistStatus } from "../todoist/sync.ts";
 import {
   type DayliteDeadline,
@@ -55,13 +55,17 @@ async function migrateTaskLinks(userId: string): Promise<void> {
 
 const seoul = tz("Asia/Seoul");
 
-// Daylite deadlines keep a wall-clock time, so the LMS deadline goes in as it is, read in
-// Korean time so a computer set to another time zone writes the same date.
-export function toDayliteDeadline(deadline: string | null): DayliteDeadline | null {
+function parseDayliteDeadline(deadline: string | null): Date | null {
   const fields = deadlineFields(deadline);
   if (!fields) return null;
   const date = parse(fields, "yyyy-M-d H:m", 0, { in: seoul });
-  if (!isValid(date)) return null;
+  return isValid(date) ? date : null;
+}
+
+// Daylite deadlines keep the LMS wall-clock time in Seoul.
+export function toDayliteDeadline(deadline: string | null): DayliteDeadline | null {
+  const date = parseDayliteDeadline(deadline);
+  if (!date) return null;
   return {
     date: format(date, "yyyy-MM-dd", { in: seoul }),
     time: format(date, "HH:mm", { in: seoul }),
@@ -128,7 +132,7 @@ export async function syncDaylite(
     const fields = dayliteTaskFields(a);
 
     if (!link) {
-      const due = parseDeadline(a.deadline);
+      const due = parseDayliteDeadline(a.deadline);
       if (a.isSubmitted || (due && isBefore(due, now))) continue;
       // A missing project is not a gone task: the error reaches the status line instead.
       const taskId = await gateway.addTask(projectId, await sectionId(a.courseName), fields);
